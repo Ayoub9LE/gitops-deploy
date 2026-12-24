@@ -1,0 +1,27 @@
+# Valeurs par défaut. services/<service>.yaml puis envs/<env>/<service>.yaml les complètent.
+image:
+  repository: ""
+  tag: ""
+
+replicas: 1
+platform: local
+env: {}                 # variables non secrètes
+
+database:
+  secret: ""            # Secret Kubernetes qui contient DATABASE_URL
+migrate:
+  args: []              # arguments du conteneur qui met la base à jour
+  command: []
+
+startupProbe:
+  enabled: false        # utile pour Java, plus lent à démarrer
+
+resources:
+  requests: {cpu: 50m, memory: 96Mi}
+  limits: {memory: 192Mi}
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 5
+  cpuPercent: 70

@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels: {{- include "service.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicas }}
+  {{- end }}
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}   # jamais moins de pods que prévu
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Release.Name }}
+  template:
+    metadata:
+      labels: {{- include "service.labels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {{- include "service.podSecurity" . | nindent 8 }}
+      containers:
+        - name: app
+          image: {{ include "service.image" . }}
+          ports:
+            - {name: http, containerPort: 8000}
+          env:
+            - {name: APP_VERSION, value: {{ .Values.image.tag | trunc 7 | quote }}}
+            - {name: PLATFORM, value: {{ .Values.platform | quote }}}
+            {{- range $name, $value := .Values.env }}
+            - {name: {{ $name }}, value: {{ $value | quote }}}
+            {{- end }}
+          {{- with .Values.database.secret }}
+          envFrom:
+            - secretRef: {name: {{ . }}}
+          {{- end }}
+          {{- if .Values.startupProbe.enabled }}
+          startupProbe:           # jusqu'à 60 s pour démarrer, avant que la liveness commence
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+          {{- end }}
+          livenessProbe:          # échec : Kubernetes redémarre le conteneur
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 2
+          readinessProbe:         # échec : Kubernetes n'envoie plus de trafic
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 4
+          lifecycle:
+            preStop:              # laisse le temps au Service de retirer ce pod
+              sleep: {seconds: 5}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          securityContext: {{- include "service.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}

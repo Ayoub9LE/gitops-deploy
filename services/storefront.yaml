@@ -1,0 +1,6 @@
+image:
+  repository: ghcr.io/ayoub9le/shop-storefront
+env:
+  CATALOG_URL: http://catalog:8000
+  CART_URL: http://cart:8000
+  ORDER_URL: http://order:8000
