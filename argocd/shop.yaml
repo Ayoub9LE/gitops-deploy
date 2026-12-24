@@ -1,0 +1,62 @@
+# Le projet limite ce qu'Argo CD peut déployer, et où.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata: {name: shop, namespace: argocd}
+spec:
+  sourceRepos: [https://github.com/ayoub9le/gitops-deploy.git]
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: dev}
+    - {server: https://kubernetes.default.svc, namespace: staging}
+---
+# Une application par fichier envs/<env>/<service>.yaml, donc 8 au total.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata: {name: services, namespace: argocd}
+spec:
+  goTemplate: true
+  goTemplateOptions: [missingkey=error]
+  generators:
+    - git:
+        repoURL: https://github.com/ayoub9le/gitops-deploy.git
+        revision: main
+        files: [{path: "envs/*/*.yaml"}]
+  template:
+    metadata:
+      name: '{{ .path.basename }}-{{ trimSuffix ".yaml" .path.filename }}'
+    spec:
+      project: shop
+      source:
+        repoURL: https://github.com/ayoub9le/gitops-deploy.git
+        targetRevision: main
+        path: charts/service
+        helm:
+          releaseName: '{{ trimSuffix ".yaml" .path.filename }}'
+          valueFiles:
+            - '../../services/{{ .path.filename }}'
+            - '../../{{ .path.path }}/{{ .path.filename }}'
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{ .path.basename }}'
+      syncPolicy:
+        automated: {prune: true, selfHeal: true}
+        retry: {limit: 5, backoff: {duration: 10s, factor: 2, maxDuration: 2m}}
+---
+# PostgreSQL et Redis dans chaque environnement.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata: {name: data, namespace: argocd}
+spec:
+  goTemplate: true
+  generators:
+    - list: {elements: [{env: dev}, {env: staging}]}
+  template:
+    metadata: {name: '{{ .env }}-data'}
+    spec:
+      project: shop
+      source:
+        repoURL: https://github.com/ayoub9le/gitops-deploy.git
+        targetRevision: main
+        path: data
+      destination: {server: https://kubernetes.default.svc, namespace: '{{ .env }}'}
+      syncPolicy:
+        automated: {prune: true, selfHeal: true}

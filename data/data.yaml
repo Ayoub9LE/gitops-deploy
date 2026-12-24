@@ -1,0 +1,75 @@
+# PostgreSQL et Redis pour dev et staging. En prod, ce sera RDS et ElastiCache.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: postgres-init}
+data:
+  init.sh: |
+    set -eu
+    psql -v ON_ERROR_STOP=1 -U postgres -v c="$CATALOG_PASSWORD" -v o="$ORDER_PASSWORD" <<'SQL'
+    CREATE USER catalog PASSWORD :'c';
+    CREATE USER orders PASSWORD :'o';
+    CREATE DATABASE catalog OWNER catalog;
+    CREATE DATABASE orders OWNER orders;
+    REVOKE CONNECT ON DATABASE catalog FROM PUBLIC;
+    REVOKE CONNECT ON DATABASE orders FROM PUBLIC;
+    SQL
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres}
+spec:
+  selector: {app.kubernetes.io/name: postgres}
+  ports: [{port: 5432}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: postgres}
+spec:
+  serviceName: postgres
+  selector: {matchLabels: {app.kubernetes.io/name: postgres}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: postgres}}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          envFrom: [{secretRef: {name: postgres}}]
+          env: [{name: PGDATA, value: /data/pg}]
+          ports: [{containerPort: 5432}]
+          readinessProbe:
+            exec: {command: [pg_isready, -U, orders, -d, orders, -h, 127.0.0.1]}
+            periodSeconds: 5
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 256Mi}}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d}
+      volumes:
+        - name: init
+          configMap: {name: postgres-init}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 1Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: redis}
+spec:
+  selector: {app.kubernetes.io/name: redis}
+  ports: [{port: 6379}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: redis}
+spec:
+  selector: {matchLabels: {app.kubernetes.io/name: redis}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: redis}}
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          ports: [{containerPort: 6379}]
+          readinessProbe: {tcpSocket: {port: 6379}}
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 64Mi}}

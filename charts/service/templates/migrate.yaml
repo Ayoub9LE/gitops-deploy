@@ -1,0 +1,42 @@
+{{- if .Values.database.secret }}
+# Met la base à jour avant le déploiement. S'il échoue, l'ancienne version reste en place.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-migrate
+  labels:
+    app.kubernetes.io/name: {{ .Release.Name }}-migrate
+    app.kubernetes.io/part-of: shop
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade      # Argo CD le lance en PreSync
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Release.Name }}-migrate
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {{- include "service.podSecurity" . | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "service.image" . }}
+          {{- with .Values.migrate.command }}
+          command: {{- toJson . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.migrate.args }}
+          args: {{- toJson . | nindent 12 }}
+          {{- end }}
+          envFrom:
+            - secretRef: {name: {{ .Values.database.secret }}}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          securityContext: {{- include "service.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}
