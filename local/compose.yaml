@@ -1,0 +1,73 @@
+# Tout le site sur ton PC. Ces mots de passe ne servent qu'en local.
+name: shop
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: local
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orders -d orders -h 127.0.0.1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+
+  catalog-migrate:
+    build: ../../catalog
+    command: ["python", "-m", "app.migrate"]
+    environment: &catalog-env
+      DATABASE_URL: postgresql://catalog:catalog@postgres:5432/catalog
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  catalog:
+    build: ../../catalog
+    environment: *catalog-env
+    depends_on:
+      catalog-migrate:
+        condition: service_completed_successfully
+
+  cart:
+    build: ../../cart
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    depends_on: [redis]
+
+  order-migrate:
+    build: ../../order
+    command: ["migrate"]
+    environment: &order-env
+      DATABASE_URL: postgresql://orders:orders@postgres:5432/orders
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  order:
+    build: ../../order
+    environment:
+      <<: *order-env
+      FAULT_RATE: ${ORDER_FAULT_RATE:-0}
+    mem_limit: 512m
+    depends_on:
+      order-migrate:
+        condition: service_completed_successfully
+
+  storefront:
+    build: ../../storefront
+    environment:
+      CATALOG_URL: http://catalog:8000
+      CART_URL: http://cart:8000
+      ORDER_URL: http://order:8000
+    ports:
+      - "8080:8000"
+    depends_on: [catalog, cart, order]
+
+volumes:
+  pgdata:
